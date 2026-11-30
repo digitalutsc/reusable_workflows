@@ -69,6 +69,3 @@ GitHub disables a scheduled workflow after 60 days without activity in its repos
 
 ### dependabot.yml
 Monthly pull requests that update the actions pinned in these workflows (e.g. `actions/checkout`).
-
-### islandora-module-ci-d10only.yml (deprecated)
-Calls `islandora-module-ci.yml` with `drupal_versions: '["10.6"]'`. Use `islandora-module-ci.yml` with `drupal_versions` instead.
