@@ -69,12 +69,3 @@ GitHub disables a scheduled workflow after 60 days without activity in its repos
 
 ### dependabot.yml
 Monthly pull requests that update the actions pinned in these workflows (e.g. `actions/checkout`).
-
-### islandora-module-ci-d10only.yml (deprecated)
-Calls `islandora-module-ci.yml` with `drupal_versions: '["10.6"]'`. Use `islandora-module-ci.yml` with `drupal_versions` instead.
-
-### ci-testing.yml (deprecated)
-The previous workflow (PHP-CS, Drupal Check and PHPUnit on a Drupal codebase built with `digitalutsc/islandora_ci`). No longer maintained or self-tested; it targets PHP 8.1 / Drupal 10.1 and uses `actions/cache@v2`, which GitHub has retired.
-
-#### Acknowledgements
-`ci-testing.yml` is based on Islandora's implementation of similar tests.
