@@ -56,12 +56,12 @@ jobs:
 
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
       - name: Checkout code
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
           path: build_dir
 
       - name: Checkout islandora_ci
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
           repository: digitalutsc/islandora_ci
           ref: github-actions
@@ -69,7 +69,7 @@ jobs:
 
       - name: Checkout reusable_workflows
         if: inputs.phpunit_path == ''
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
           repository: digitalutsc/reusable_workflows
           path: reusable_workflows
@@ -84,7 +84,7 @@ jobs:
 
       - name: Replace module name
         if: inputs.phpunit_path == ''
-        uses: jacobtomlinson/gha-find-replace@v2
+        uses: jacobtomlinson/gha-find-replace@v3
         with:
           find: "passing_tests"
           replace: "${{ steps.split.outputs._1 }}"
@@ -115,7 +115,7 @@ jobs:
         run: echo "PHPUNIT_FILE=$GITHUB_WORKSPACE/reusable_workflows/legacy/phpunit.xml" >> $GITHUB_ENV
 
       - name: Cache Composer dependencies
-        uses: actions/cache@v2
+        uses: actions/cache@v6
         with:
           path: /tmp/composer-cache
           key: ${{ runner.os }}-${{ hashFiles('**/composer.lock') }}
