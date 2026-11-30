@@ -3,9 +3,11 @@ name: Islandora Module CI
 # The Drupal x PHP matrix is computed on every run, so new Drupal releases are
 # picked up without editing this file:
 #   - majors: every major drupal.org lists in supported_branches
-#   - minors: the `minors_per_major` newest minors of each major with a stable
-#     release. A major with no stable release yet (the next major) gets its
-#     newest branch, non-blocking (`include_next_major`)
+#   - minors: up to `minors_per_major` of the newest minors of each major that
+#     have a stable release and are still in supported_branches (an
+#     unsupported minor such as 10.5 is never tested). A major with no stable
+#     release yet (the next major) gets its newest branch, non-blocking
+#     (`include_next_major`)
 #   - PHP: every version that ghcr.io/islandora/ci is built for, from the
 #     minor's minimum (core/composer.json) up to the newest PHP that Drupal
 #     core's own CI tests on that branch (.gitlab-ci.yml)
@@ -28,7 +30,7 @@ on:
         required: false
         type: number
         default: 2
-        description: "How many of the newest released minors of each supported Drupal major to test"
+        description: "At most how many of the newest supported, released minors of each Drupal major to test"
       include_next_major:
         required: false
         type: boolean
@@ -117,9 +119,16 @@ jobs:
           else
             plan=""
             while read -r major; do
-              stable=$(grep -E "^${major}\.[0-9]+\.[0-9]+$" <<<"$releases" | cut -d. -f1,2 | sort -uVr | head -n "$MINORS_PER_MAJOR" || true)
-              if [ -n "$stable" ]; then
-                plan+=$(awk '{print $0 " false"}' <<<"$stable")$'\n'
+              # Minors of this major with a stable release, newest first.
+              released=$(grep -E "^${major}\.[0-9]+\.[0-9]+$" <<<"$releases" | cut -d. -f1,2 | sort -uVr || true)
+              if [ -n "$released" ]; then
+                # Only those drupal.org still supports (e.g. 10.6, not 10.5).
+                stable=$(grep -Fx -f <(grep -E "^${major}\." <<<"$supported") <<<"$released" | head -n "$MINORS_PER_MAJOR" || true)
+                if [ -n "$stable" ]; then
+                  plan+=$(awk '{print $0 " false"}' <<<"$stable")$'\n'
+                else
+                  echo "::warning title=Drupal x PHP matrix::Drupal $major is supported, but none of its supported minors has a stable release; it is not tested."
+                fi
               elif [ "$INCLUDE_NEXT_MAJOR" = true ]; then
                 plan+="$(grep -E "^${major}\." <<<"$supported" | sort -Vr | head -n1) true"$'\n'
               fi
