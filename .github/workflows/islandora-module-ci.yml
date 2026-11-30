@@ -89,15 +89,26 @@ jobs:
         run: |
           set -euo pipefail
           image=ghcr.io/islandora/ci
+          fail() { echo "::error title=Drupal x PHP matrix::$*"; exit 1; }
           fetch() { curl -fsSL --retry 3 --retry-all-errors "$@"; }
 
-          feed=$(fetch https://updates.drupal.org/release-history/drupal/current)
-          supported=$(sed -n 's:.*<supported_branches>\(.*\)</supported_branches>.*:\1:p' <<<"$feed" | tr ',' '\n' | sed 's/\.$//' | grep .)
-          releases=$(grep -oE '<version>[0-9]+\.[0-9]+\.[0-9]+[^<]*</version>' <<<"$feed" | sed -E 's:</?version>::g')
+          # Every lookup is checked: a format change or an outage fails this job
+          # with a message, instead of producing a wrong matrix.
+          feed_url=https://updates.drupal.org/release-history/drupal/current
+          feed=$(fetch "$feed_url") || fail "Could not download $feed_url"
+          supported=$(sed -n 's:.*<supported_branches>\(.*\)</supported_branches>.*:\1:p' <<<"$feed" | tr ',' '\n' | sed 's/\.$//' | grep . || true)
+          [ -n "$supported" ] || fail "No <supported_branches> in $feed_url (feed format changed?)"
+          bad=$(grep -vE '^[0-9]+\.[0-9]+$' <<<"$supported" || true)
+          [ -z "$bad" ] || fail "Unexpected supported branch(es) in $feed_url: $(tr "\n" " " <<<"$bad")"
+          releases=$(grep -oE '<version>[0-9]+\.[0-9]+\.[0-9]+[^<]*</version>' <<<"$feed" | sed -E 's:</?version>::g' || true)
+          [ -n "$releases" ] || fail "No <version> entries in $feed_url (feed format changed?)"
 
-          token=$(fetch "https://ghcr.io/token?scope=repository:islandora/ci:pull" | jq -r .token)
-          tags=$(fetch -H "Authorization: Bearer $token" "https://ghcr.io/v2/islandora/ci/tags/list?n=1000" \
-            | jq -r '.tags[]' | grep -E '^[0-9]+\.[0-9]+-php[0-9]+\.[0-9]+$' || true)
+          token=$(fetch "https://ghcr.io/token?scope=repository:islandora/ci:pull" | jq -r .token) \
+            || fail "Could not get a ghcr.io token for $image"
+          tags=$(fetch -H "Authorization: Bearer $token" "https://ghcr.io/v2/islandora/ci/tags/list?n=1000" | jq -r '.tags[]') \
+            || fail "Could not list the tags of $image"
+          tags=$(grep -E '^[0-9]+\.[0-9]+-php[0-9]+\.[0-9]+$' <<<"$tags" || true)
+          [ -n "$tags" ] || fail "No <drupal>-php<php> tags in $image (tag scheme changed?)"
           image_php=$(awk -F-php '{print $2}' <<<"$tags" | sort -uV)
 
           # One line per Drupal minor: "<minor> <experimental>"
@@ -124,13 +135,26 @@ jobs:
               # Lowest: the minor's composer.json. Highest: the newest PHP in
               # core's own CI jobs for the branch ("... PHP 8.4 MySQL ..."), since
               # composer.json has no upper bound (Drupal 10 breaks on PHP 8.5).
-              min_php=$(fetch "https://git.drupalcode.org/project/drupal/-/raw/${minor}.x/core/composer.json" \
-                | jq -r '.require.php' | grep -oE '[0-9]+\.[0-9]+' | head -n1)
-              max_php=$(fetch "https://git.drupalcode.org/project/drupal/-/raw/${minor}.x/.gitlab-ci.yml" \
+              core=https://git.drupalcode.org/project/drupal/-/raw/${minor}.x
+              constraint_php=$(fetch "$core/core/composer.json" | jq -r '.require.php // empty') \
+                || fail "Could not download $core/core/composer.json"
+              min_php=$(grep -oE '[0-9]+\.[0-9]+' <<<"$constraint_php" | head -n1 || true)
+              [ -n "$min_php" ] || fail "No PHP version in require.php ('$constraint_php') of $core/core/composer.json"
+              max_php=$(fetch "$core/.gitlab-ci.yml" \
                 | grep -oE "^'[^']*PHP [0-9]+\.[0-9]+" | grep -oE '[0-9]+\.[0-9]+$' | sort -uV | tail -n1 || true)
-              allowed=$(awk -v lo="$min_php" -v hi="${max_php:-99.99}" '
-                function v(x, p) { split(x, p, "."); return p[1] * 1000 + p[2] }
-                v($0) >= v(lo) && v($0) <= v(hi)' <<<"$image_php")
+              if [ -n "$max_php" ]; then
+                allowed=$(awk -v lo="$min_php" -v hi="$max_php" '
+                  function v(x, p) { split(x, p, "."); return p[1] * 1000 + p[2] }
+                  v($0) >= v(lo) && v($0) <= v(hi)' <<<"$image_php")
+              else
+                # Without core's tested maximum, a newer PHP could fail for
+                # reasons unrelated to the module (Drupal 10 on PHP 8.5), so
+                # test only the lowest allowed version and say so.
+                echo "::warning title=Drupal x PHP matrix::Could not read the PHP versions core tests from $core/.gitlab-ci.yml; Drupal $minor is tested on its lowest allowed PHP only."
+                allowed=$(awk -v lo="$min_php" '
+                  function v(x, p) { split(x, p, "."); return p[1] * 1000 + p[2] }
+                  v($0) >= v(lo)' <<<"$image_php" | head -n1)
+              fi
               [ -n "$allowed" ] || allowed=$min_php
               phps=$allowed
             fi
@@ -252,4 +276,13 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
           echo "matrix: $MATRIX_RESULT, build: $BUILD_RESULT"
-          [ "$MATRIX_RESULT" = success ] && [ "$BUILD_RESULT" = success ]
+          if [ "$MATRIX_RESULT" != success ]; then
+            echo "::error::The Drupal x PHP matrix could not be computed ($MATRIX_RESULT), so no tests ran. See the matrix job."
+            exit 1
+          fi
+          # "skipped" or "cancelled" also fails: a blocking job that didn't run
+          # isn't a pass.
+          if [ "$BUILD_RESULT" != success ]; then
+            echo "::error::A blocking test job did not pass ($BUILD_RESULT)."
+            exit 1
+          fi

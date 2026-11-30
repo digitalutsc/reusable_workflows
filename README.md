@@ -60,7 +60,7 @@ Require the check named **`result`** (shown as `<caller job> / result`, e.g. `is
 * Tests under `tests/src/Unit`, `tests/src/Kernel`, `tests/src/Functional` or `tests/src/FunctionalJavascript`. A module without tests still gets a green check, which then means only that the image's checks passed.
 * Nothing installs the module's Composer dependencies: every module it depends on must already be in the image.
 * For the next major to install the module at all, its `.info.yml` `core_version_requirement` must include it (e.g. `^10 || ^11 || ^12`).
-* The matrix job needs `updates.drupal.org`, `git.drupalcode.org` and `ghcr.io`. If one is down, the run fails visibly (`result` is red) instead of testing nothing.
+* The matrix job needs `updates.drupal.org`, `git.drupalcode.org` and `ghcr.io`. If one is down or a format it reads changes, the matrix job fails with an error that names the URL (`result` is red) instead of testing the wrong versions. One exception: if core's tested PHP versions can't be read, each Drupal minor is tested on its lowest allowed PHP only, with a warning, rather than on a PHP that core may not support.
 
 ### weekly-modules.yml
 Every Monday (and on demand from the Actions tab) runs `islandora-module-ci.yml` against the release branch of every module listed in the file. Modules' own `ci.yml` only runs on push and pull request, so without this a new Drupal release goes untested in repositories nobody is working on. Add or remove modules by editing the list.
