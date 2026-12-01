@@ -1,0 +1,106 @@
+# Mirrors a pushed branch or tag of a Drupal module from GitHub to its
+# drupal.org project (git.drupalcode.org).
+#
+# Replaces the per-repository copies of SvanBoxel/gitlab-mirror-and-ci-action,
+# which never checked the result of its push and treated any GitLab pipeline
+# status other than "failed" (including none at all) as success, so a failed
+# mirror still showed a green check. Here the job fails unless drupal.org ends
+# up pointing at exactly the commit that was pushed.
+#
+# The caller decides which refs to mirror with its own `on: push` filters
+# (release branches and tags, see the README). Branch deletions are not
+# mirrored.
+name: Mirror to drupal.org
+
+on:
+  workflow_call:
+    inputs:
+      drupal_project:
+        description: 'Machine name of the drupal.org project, e.g. replaywebpage.'
+        required: true
+        type: string
+      gitlab_username:
+        description: 'User name that goes with the token, e.g. the project bot user (project_75458_bot).'
+        required: true
+        type: string
+      mirror_url:
+        description: 'Target repository URL. Default: https://git.drupalcode.org/project/<drupal_project>.git. Only for testing.'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      GITLAB_PASSWORD:
+        description: 'drupal.org GitLab access token with the write_repository scope.'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: Mirror ${{ github.ref_name }} to drupal.org
+    # A branch deletion has no commit to mirror.
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Two quick pushes to the same ref are mirrored one after the other.
+    concurrency:
+      group: gitlab-mirror-${{ github.repository }}-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          # The mirror may lack any part of the history; a shallow clone can't
+          # be pushed to it.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Push to drupal.org
+        env:
+          PROJECT: ${{ inputs.drupal_project }}
+          GITLAB_USERNAME: ${{ inputs.gitlab_username }}
+          GITLAB_PASSWORD: ${{ secrets.GITLAB_PASSWORD }}
+          MIRROR_URL: ${{ inputs.mirror_url }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+
+          [[ "$PROJECT" =~ ^[a-z][a-z0-9_]*$ ]] \
+            || fail "drupal_project must be a drupal.org machine name (lowercase letters, digits, underscores), got '$PROJECT'."
+          [ -n "$GITLAB_USERNAME" ] || fail "gitlab_username is empty."
+          [ -n "$GITLAB_PASSWORD" ] \
+            || fail "The GITLAB_PASSWORD secret is empty: add it to the repository and pass it to this workflow (secrets: inherit)."
+          url=${MIRROR_URL:-https://git.drupalcode.org/project/$PROJECT.git}
+
+          case "$GITHUB_REF" in
+            refs/heads/*|refs/tags/*) ;;
+            *) fail "Only branch and tag pushes can be mirrored, got $GITHUB_REF." ;;
+          esac
+          # A tag is pushed as itself, so an annotated tag keeps its message; a
+          # branch is pushed as the commit this run was triggered for.
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then src=$GITHUB_REF; else src=$GITHUB_SHA; fi
+          want=$(git rev-parse --verify "$src^{commit}") || fail "$src is not in the checkout."
+
+          # The token goes in a header from the environment, never in the URL
+          # or on a command line.
+          auth=$(printf '%s:%s' "$GITLAB_USERNAME" "$GITLAB_PASSWORD" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $auth"
+          export GIT_TERMINAL_PROMPT=0
+
+          echo "Pushing $GITHUB_REF ($want) to $url"
+          if ! git push "$url" "$src:$GITHUB_REF"; then
+            fail "drupal.org refused the push of $GITHUB_REF. Check that the GITLAB_PASSWORD token has not expired and has write_repository, and that drupal.org has no commits on $GITHUB_REF that GitHub lacks (the push is never forced)."
+          fi
+
+          # Confirm what drupal.org now has (for a tag, the commit it points to).
+          have=$(git ls-remote "$url" "$GITHUB_REF" "$GITHUB_REF^{}" | awk '{print $1}' | tail -n 1)
+          [ "$have" = "$want" ] || [ "$(git rev-parse --verify --quiet "$have^{commit}" || true)" = "$want" ] \
+            || fail "After the push drupal.org has $GITHUB_REF at '${have:-nothing}', expected $want."
+
+          echo "drupal.org has $GITHUB_REF at $want."
+          {
+            echo "### Mirrored to drupal.org"
+            echo "\`$GITHUB_REF\` → \`$want\` at <${url%.git}>"
+          } >> "$GITHUB_STEP_SUMMARY"
