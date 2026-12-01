@@ -62,6 +62,35 @@ Require the check named **`result`** (shown as `<caller job> / result`, e.g. `is
 * For the next major to install the module at all, its `.info.yml` `core_version_requirement` must include it (e.g. `^10 || ^11 || ^12`).
 * The matrix job needs `updates.drupal.org`, `git.drupalcode.org` and `ghcr.io`. If one is down or a format it reads changes, the matrix job fails with an error that names the URL (`result` is red) instead of testing the wrong versions. One exception: if core's tested PHP versions can't be read, each Drupal minor is tested on its lowest allowed PHP only, with a warning, rather than on a PHP that core may not support.
 
+### gitlab-mirror.yml
+Mirrors a pushed branch or tag of a module to its drupal.org project (`git.drupalcode.org/project/<drupal_project>`). The job is green only if drupal.org ends up at exactly the pushed commit; a refused push (expired token, or commits on drupal.org that GitHub lacks) fails it with an error that says which. It replaces the copies of `SvanBoxel/gitlab-mirror-and-ci-action`, which showed a green check even when nothing was mirrored.
+
+```yaml
+name: Mirror to drupal.org
+
+on:
+  push:
+    branches: [ '[0-9]+.x', '[0-9]+.[0-9]+.x' ]   # release branches, e.g. 1.x, 2.0.x
+    tags: [ '*' ]
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    uses: digitalutsc/reusable_workflows/.github/workflows/gitlab-mirror.yml@main
+    with:
+      drupal_project: my_module
+      gitlab_username: project_12345_bot
+    secrets: inherit
+```
+
+* **`drupal_project`:** the project's machine name on drupal.org.
+* **`gitlab_username`:** the user that goes with the token, e.g. the project's bot user (`project_<id>_bot`).
+* **Secret `GITLAB_PASSWORD`:** a drupal.org GitLab access token with `write_repository`, stored in the module repository (Settings → Secrets and variables → Actions). drupal.org access tokens expire; when this one does, the job turns red instead of silently skipping the mirror.
+
+Which refs are mirrored is set by the caller's `on: push` filters: release branches and tags as above, so feature branches stay on GitHub. A tag is pushed as itself (annotated tags keep their message), so tagging on GitHub publishes the tag on drupal.org. The push is never forced, and branch deletions are not mirrored. GitLab CI is not triggered or polled; `islandora-module-ci.yml` tests the module on GitHub.
+
 ### weekly-modules.yml
 Every Monday (and on demand from the Actions tab) runs `islandora-module-ci.yml` against the release branch of every module listed in the file. Modules' own `ci.yml` only runs on push and pull request, so without this a new Drupal release goes untested in repositories nobody is working on. Add or remove modules by editing the list.
 
